@@ -59,7 +59,7 @@ describe('OpenRouterAnalysisProvider', () => {
     const provider = new OpenRouterAnalysisProvider({
       apiKey: 'test-key',
       fetcher,
-      model: 'openrouter/free'
+      model: 'google/gemma-4-26b-a4b-it:free'
     });
     const result = await provider.analyze([
       { id: 'doc-1', filename: 'company.txt', extracted_text: sourceText }
@@ -67,12 +67,11 @@ describe('OpenRouterAnalysisProvider', () => {
 
     expect(fetcher).toHaveBeenCalledOnce();
     const requestBody = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
-    expect(requestBody.max_tokens).toBe(6000);
-    expect(requestBody.reasoning).toEqual({ effort: 'low' });
+    expect(requestBody.max_tokens).toBe(8192);
+    expect(requestBody.reasoning).toEqual({ effort: 'none' });
     expect(requestBody.provider).toEqual({ allow_fallbacks: true, require_parameters: true });
-    expect(requestBody.response_format.type).toBe('json_schema');
-    expect(requestBody.response_format.json_schema.strict).toBe(true);
-    expect(requestBody.response_format.json_schema.schema.required).toEqual(['summary', 'facts', 'findings', 'limitations']);
+    expect(requestBody.model).toBe('google/gemma-4-26b-a4b-it:free');
+    expect(requestBody.response_format).toEqual({ type: 'json_object' });
     expect(requestBody.plugins).toContainEqual({ id: 'response-healing' });
     expect(result.provider).toContain('openrouter:test/free-model');
     expect(result.facts).toHaveLength(1);
