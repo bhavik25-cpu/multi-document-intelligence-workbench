@@ -27,3 +27,5 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   console.error(error);
   return res.status(500).json({ error: 'Internal server error' });
 });
+
+export default app;
