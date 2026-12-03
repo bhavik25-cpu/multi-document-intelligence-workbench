@@ -369,7 +369,7 @@ The application uses fixed regular-expression patterns to recognise company name
 ```env
 AI_PROVIDER=auto
 OPENROUTER_API_KEY=your_openrouter_api_key
-OPENROUTER_MODEL=openrouter/free
+OPENROUTER_MODEL=google/gemma-4-26b-a4b-it:free
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 ```
 
@@ -563,7 +563,7 @@ The API key is sent as a backend Authorization bearer token. The selected model 
 
 The default model setting is openrouter/free. You can set OPENROUTER_MODEL to another model ID available to your OpenRouter account. Model availability, request limits, response format and performance depend on the selected upstream model.
 
-To reduce empty or malformed responses, the backend requests a 6,000-token output budget, sets reasoning effort to low, requires an endpoint that supports the requested response parameters, and enables provider fallbacks. It also requests a strict JSON Schema response and enables OpenRouter's response-healing plugin. The backend validates returned evidence against the selected source documents and reports a targeted diagnostic if an endpoint rejects structured outputs or truncates the response. Structured-output support is endpoint-specific; if the free-model router cannot find a compatible endpoint, configure `OPENROUTER_MODEL` to a model with JSON Schema support on at least one provider.
+The default model is pinned to `google/gemma-4-26b-a4b-it:free` rather than the dynamic `openrouter/free` router. The Gemma free endpoint supports JSON-object response formatting and configurable reasoning; the backend sets reasoning effort to `none` so the internal reasoning budget cannot consume all visible output tokens. It uses OpenRouter JSON-object mode plus the response-healing plugin, then validates the response structure and each evidence quote in the backend. The free variant is listed at $0 model pricing, but OpenRouter may apply free-tier request limits and availability can vary.
 
 The expected structured model response contains:
 
@@ -846,7 +846,7 @@ At minimum, configure:
 - DATABASE_URL: a production PostgreSQL connection string (for example, a Neon PostgreSQL connection).
 - OPENROUTER_API_KEY: a server-side sensitive/encrypted OpenRouter key if using the LLM provider.
 - AI_PROVIDER=auto.
-- OPENROUTER_MODEL=openrouter/free (or another model ID enabled for the account).
+- OPENROUTER_MODEL=google/gemma-4-26b-a4b-it:free (or another model ID enabled for the account).
 - FRONTEND_ORIGIN: the production frontend origin if a non-default CORS origin is required.
 
 Never expose the OpenRouter key to the browser or store it in a VITE_* variable. Do not commit the production database URL or API key.
@@ -879,7 +879,7 @@ Vercel environment variables are read when a new deployment is built. Redeploy a
 | OpenRouter returns 401 | Invalid, revoked or misconfigured key | Create a valid key and set it only in the backend environment |
 | OpenRouter returns 402 | Account/provider cannot serve the request under the current balance or free route | Review the OpenRouter account and model availability |
 | OpenRouter returns 429 | Request or account rate limit reached | Wait before retrying or review the account's usage limits |
-| OpenRouter returns malformed or truncated JSON | The selected upstream model/provider may not support structured output, or it stopped before completing the response | The backend requests strict JSON Schema, enables response healing and reports endpoint/output-limit errors; configure a fixed model with JSON Schema support if the free router has no compatible provider |
+| OpenRouter returns malformed or truncated JSON | The upstream provider returned invalid JSON or stopped early | The backend uses Gemma's JSON-object mode, disables reasoning, enables response healing and validates the JSON and source evidence |
 | OpenRouter times out | Provider delay or excessive input | Retry with fewer/smaller documents |
 | PDF reports XRef or structure error | Damaged or unsupported PDF | Open the file in a PDF viewer and use Print → Save as PDF, then upload the new file |
 | No text is extracted from a scanned PDF | PDF contains page images rather than selectable text | Use a text-based PDF or convert pages into image files for the current OCR path |
