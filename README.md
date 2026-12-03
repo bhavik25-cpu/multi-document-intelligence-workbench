@@ -563,7 +563,7 @@ The API key is sent as a backend Authorization bearer token. The selected model 
 
 The default model setting is openrouter/free. You can set OPENROUTER_MODEL to another model ID available to your OpenRouter account. Model availability, request limits, response format and performance depend on the selected upstream model.
 
-To reduce empty responses from reasoning models, the backend requests a 6,000-token output budget, sets reasoning effort to low, and enables OpenRouter provider fallbacks. Reasoning tokens count against the same completion-token budget as visible output, so a model can otherwise finish with `finish_reason: "length"` and an empty `message.content`. The backend now detects this response and displays a targeted diagnostic rather than incorrectly blaming prompt length.
+To reduce empty or malformed responses, the backend requests a 6,000-token output budget, sets reasoning effort to low, requires an endpoint that supports the requested response parameters, and enables provider fallbacks. It also requests a strict JSON Schema response and enables OpenRouter's response-healing plugin. The backend validates returned evidence against the selected source documents and reports a targeted diagnostic if an endpoint rejects structured outputs or truncates the response. Structured-output support is endpoint-specific; if the free-model router cannot find a compatible endpoint, configure `OPENROUTER_MODEL` to a model with JSON Schema support on at least one provider.
 
 The expected structured model response contains:
 
@@ -879,7 +879,7 @@ Vercel environment variables are read when a new deployment is built. Redeploy a
 | OpenRouter returns 401 | Invalid, revoked or misconfigured key | Create a valid key and set it only in the backend environment |
 | OpenRouter returns 402 | Account/provider cannot serve the request under the current balance or free route | Review the OpenRouter account and model availability |
 | OpenRouter returns 429 | Request or account rate limit reached | Wait before retrying or review the account's usage limits |
-| OpenRouter returns empty output | A reasoning model may have used its completion-token budget before producing visible text, or an upstream provider may be warming up | The backend requests low reasoning effort and a larger output budget; retry once, then select a fixed non-reasoning model if it persists |
+| OpenRouter returns malformed or truncated JSON | The selected upstream model/provider may not support structured output, or it stopped before completing the response | The backend requests strict JSON Schema, enables response healing and reports endpoint/output-limit errors; configure a fixed model with JSON Schema support if the free router has no compatible provider |
 | OpenRouter times out | Provider delay or excessive input | Retry with fewer/smaller documents |
 | PDF reports XRef or structure error | Damaged or unsupported PDF | Open the file in a PDF viewer and use Print → Save as PDF, then upload the new file |
 | No text is extracted from a scanned PDF | PDF contains page images rather than selectable text | Use a text-based PDF or convert pages into image files for the current OCR path |
