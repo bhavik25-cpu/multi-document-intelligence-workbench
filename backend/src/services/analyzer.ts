@@ -157,10 +157,14 @@ export class OpenRouterAnalysisProvider {
   }
 
   async analyze(documents: InputDocument[], prompt: string): Promise<AnalysisResult> {
-    let remaining = Math.max(1000, this.maxTotalChars);
+    const totalBudget = Number.isFinite(this.maxTotalChars) ? Math.max(1000, Math.floor(this.maxTotalChars)) : 65000;
+    const perDocumentCap = Number.isFinite(this.maxDocumentChars) ? Math.max(1000, Math.floor(this.maxDocumentChars)) : 15000;
+    let remaining = totalBudget;
     let wasTruncated = false;
-    const suppliedDocuments = documents.map((doc) => {
-      const allowance = Math.max(0, Math.min(this.maxDocumentChars, remaining));
+    const suppliedDocuments = documents.map((doc, index) => {
+      const documentsLeft = documents.length - index;
+      const fairShare = Math.max(1000, Math.floor(remaining / documentsLeft));
+      const allowance = Math.max(0, Math.min(perDocumentCap, fairShare, remaining));
       const extractedText = doc.extracted_text.slice(0, allowance);
       remaining -= extractedText.length;
       if (extractedText.length < doc.extracted_text.length) wasTruncated = true;
