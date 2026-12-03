@@ -6,6 +6,17 @@ import { documentsRouter } from './routes/documents';
 import { analysesRouter } from './routes/analyses';
 
 export const app = express();
+app.use((req, res, next) => {
+  if (!process.env.DATABASE_URL && req.path.startsWith('/api/')) {
+    res.status(503).json({
+      status: 'error',
+      database: 'not_configured',
+      error: 'The production DATABASE_URL environment variable has not been configured.'
+    });
+    return;
+  }
+  next();
+});
 app.use(helmet());
 app.use(cors({ origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173' }));
 app.use(express.json({ limit: '1mb' }));
