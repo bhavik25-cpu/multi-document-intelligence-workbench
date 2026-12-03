@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool';
-import { MockAnalysisProvider } from '../services/analyzer';
+import { createAnalysisProvider } from '../services/analyzer';
 
 export const analysesRouter = Router();
 const requestSchema = z.object({
   documentIds: z.array(z.string().uuid()).min(1).max(10),
   prompt: z.string().trim().min(3).max(2000)
 });
-const provider = new MockAnalysisProvider();
+const provider = createAnalysisProvider();
 
 analysesRouter.post('/', async (req, res, next) => {
   try {
