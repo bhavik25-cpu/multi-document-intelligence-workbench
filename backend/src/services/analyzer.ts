@@ -118,18 +118,57 @@ function normalizeForMatch(value: string): string {
   return value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
 }
 
-function parseModelJson(content: string): JsonRecord {
-  const start = content.indexOf('{');
-  const end = content.lastIndexOf('}');
-  if (start < 0 || end <= start) {
-    throw new Error('OpenRouter returned a response that was not valid JSON. Please retry the analysis.');
+function extractJsonObject(content: string): string | undefined {
+  const trimmed = content.trim()
+    .replace(/^\uFEFF/, '')
+    .replace(/^\s*```(?:json)?\s*/i, '')
+    .replace(/\s*```\s*$/, '');
+  const firstBrace = trimmed.indexOf('{');
+  if (firstBrace < 0) return undefined;
+
+  // Find the end of the first complete JSON object. This avoids accidentally
+  // including trailing prose or a second example in the model's response.
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = firstBrace; index < trimmed.length; index += 1) {
+    const character = trimmed[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') inString = true;
+    else if (character === '{') depth += 1;
+    else if (character === '}') {
+      depth -= 1;
+      if (depth === 0) return trimmed.slice(firstBrace, index + 1);
+    }
   }
+  return undefined;
+}
+
+function parseModelJson(content: string, requestId = ''): JsonRecord {
+  const json = extractJsonObject(content);
+  if (!json) {
+    throw new Error(
+      'OpenRouter response did not contain a complete JSON object. The model may have stopped early.' +
+      (requestId ? ' OpenRouter request: ' + requestId + '.' : '') +
+      ' Retry once, or select a fixed model that supports JSON output.'
+    );
+  }
+
   try {
-    const value: unknown = JSON.parse(content.slice(start, end + 1));
+    const value: unknown = JSON.parse(json);
     if (!isRecord(value)) throw new Error('Expected a JSON object.');
     return value;
   } catch {
-    throw new Error('OpenRouter returned malformed analysis JSON. Please retry the analysis.');
+    throw new Error(
+      'OpenRouter still returned malformed JSON after JSON mode and response healing.' +
+      (requestId ? ' OpenRouter request: ' + requestId + '.' : '') +
+      ' Try a model with JSON-mode support or check the OpenRouter provider response.'
+    );
   }
 }
 
@@ -222,6 +261,10 @@ export class OpenRouterAnalysisProvider {
           max_tokens: 6000,
           reasoning: { effort: 'low' },
           provider: { allow_fallbacks: true },
+          // Ask the model for valid JSON and use OpenRouter's repair plugin to heal
+          // common formatting mistakes before the response reaches our parser.
+          response_format: { type: 'json_object' },
+          plugins: [{ id: 'response-healing' }],
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPayload }
@@ -303,7 +346,8 @@ export class OpenRouterAnalysisProvider {
       );
     }
 
-    const parsed = parseModelJson(content);
+    const responseRequestId = isRecord(payload) ? asString(payload.id, 100) : '';
+    const parsed = parseModelJson(content, responseRequestId);
     const facts: AnalysisResult['facts'] = [];
     let droppedFacts = false;
     if (Array.isArray(parsed.facts)) {
