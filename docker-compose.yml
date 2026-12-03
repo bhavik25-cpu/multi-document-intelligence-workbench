@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: document-workbench-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: document_workbench
+    ports:
+      - "5432:5432"
+    volumes:
+      - document_workbench_data:/var/lib/postgresql/data
+volumes:
+  document_workbench_data:
