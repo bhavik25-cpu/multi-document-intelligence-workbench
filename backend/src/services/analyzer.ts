@@ -198,7 +198,7 @@ export class OpenRouterAnalysisProvider {
 
   constructor(options: OpenRouterOptions = {}) {
     this.apiKey = options.apiKey ?? process.env.OPENROUTER_API_KEY ?? '';
-    this.model = options.model ?? process.env.OPENROUTER_MODEL ?? 'openrouter/free';
+    this.model = options.model ?? process.env.OPENROUTER_MODEL ?? 'google/gemma-4-26b-a4b-it:free';
     this.baseUrl = (options.baseUrl ?? process.env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
     this.maxTotalChars = options.maxTotalChars ?? Number(process.env.OPENROUTER_MAX_TOTAL_CHARS ?? 65000);
     this.maxDocumentChars = options.maxDocumentChars ?? Number(process.env.OPENROUTER_MAX_DOCUMENT_CHARS ?? 15000);
@@ -256,79 +256,15 @@ export class OpenRouterAnalysisProvider {
         body: JSON.stringify({
           model: this.model,
           temperature: 0.1,
-          // Reasoning tokens count against max_tokens. A low reasoning effort leaves
-          // enough budget for the user-visible JSON analysis, even on reasoning models.
-          max_tokens: 6000,
-          reasoning: { effort: 'low' },
+          // Use a non-reasoning generation mode so internal thinking cannot consume
+          // the entire visible output budget before the JSON report is produced.
+          max_tokens: 8192,
+          reasoning: { effort: 'none' },
           provider: { allow_fallbacks: true, require_parameters: true },
-          // Require the exact result shape. OpenRouter's response-healing plugin
-          // repairs common formatting errors for non-streaming JSON-schema calls.
-          response_format: {
-            type: 'json_schema',
-            json_schema: {
-              name: 'insightdesk_analysis',
-              strict: true,
-              schema: {
-                type: 'object',
-                properties: {
-                  summary: { type: 'string' },
-                  facts: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        key: { type: 'string' },
-                        value: { type: 'string' },
-                        evidence: {
-                          type: 'array',
-                          items: {
-                            type: 'object',
-                            properties: {
-                              documentId: { type: 'string' },
-                              quote: { type: 'string' }
-                            },
-                            required: ['documentId', 'quote'],
-                            additionalProperties: false
-                          }
-                        }
-                      },
-                      required: ['key', 'value', 'evidence'],
-                      additionalProperties: false
-                    }
-                  },
-                  findings: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        category: { type: 'string', enum: ['discrepancy', 'missing_information', 'observation'] },
-                        title: { type: 'string' },
-                        description: { type: 'string' },
-                        severity: { type: 'string', enum: ['low', 'medium', 'high'] },
-                        evidence: {
-                          type: 'array',
-                          items: {
-                            type: 'object',
-                            properties: {
-                              documentId: { type: 'string' },
-                              quote: { type: 'string' }
-                            },
-                            required: ['documentId', 'quote'],
-                            additionalProperties: false
-                          }
-                        }
-                      },
-                      required: ['category', 'title', 'description', 'severity', 'evidence'],
-                      additionalProperties: false
-                    }
-                  },
-                  limitations: { type: 'array', items: { type: 'string' } }
-                },
-                required: ['summary', 'facts', 'findings', 'limitations'],
-                additionalProperties: false
-              }
-            }
-          },
+          // The selected free Gemma endpoint supports JSON object mode, but not
+          // JSON Schema enforcement. Validate the returned object and source evidence
+          // in our backend rather than sending an unsupported schema parameter.
+          response_format: { type: 'json_object' },
           plugins: [{ id: 'response-healing' }],
           messages: [
             { role: 'system', content: systemPrompt },
