@@ -69,12 +69,45 @@ describe('OpenRouterAnalysisProvider', () => {
     const requestBody = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
     expect(requestBody.max_tokens).toBe(6000);
     expect(requestBody.reasoning).toEqual({ effort: 'low' });
-    expect(requestBody.provider).toEqual({ allow_fallbacks: true });
+    expect(requestBody.provider).toEqual({ allow_fallbacks: true, require_parameters: true });
+    expect(requestBody.response_format.type).toBe('json_schema');
+    expect(requestBody.response_format.json_schema.strict).toBe(true);
+    expect(requestBody.response_format.json_schema.schema.required).toEqual(['summary', 'facts', 'findings', 'limitations']);
+    expect(requestBody.plugins).toContainEqual({ id: 'response-healing' });
     expect(result.provider).toContain('openrouter:test/free-model');
     expect(result.facts).toHaveLength(1);
     expect(result.facts[0].evidence[0].filename).toBe('company.txt');
     expect(result.findings).toHaveLength(1);
     expect(result.limitations.some((item) => item.includes('omitted'))).toBe(true);
+  });
+
+  it('extracts valid JSON from a fenced response with surrounding prose', async () => {
+    const sourceText = 'Company Name: Example Technologies Private Limited';
+    const structured = {
+      summary: 'Example Technologies is named in the source.',
+      facts: [{
+        key: 'company_name',
+        value: 'Example Technologies Private Limited',
+        evidence: [{ documentId: 'doc-1', quote: 'Company Name: Example Technologies Private Limited' }]
+      }],
+      findings: [],
+      limitations: []
+    };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      model: 'test/json-model',
+      choices: [{
+        message: { content: 'Here is the result:\\n```json\\n' + JSON.stringify(structured) + '\\n```\\n' },
+        finish_reason: 'stop'
+      }]
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const provider = new OpenRouterAnalysisProvider({ apiKey: 'test-key', fetcher });
+
+    const result = await provider.analyze([
+      { id: 'doc-1', filename: 'company.txt', extracted_text: sourceText }
+    ], 'Summarize the company');
+
+    expect(result.facts).toHaveLength(1);
+    expect(result.summary).toContain('Example Technologies');
   });
 
   it('explains an empty response caused by the model exhausting its reasoning token budget', async () => {
