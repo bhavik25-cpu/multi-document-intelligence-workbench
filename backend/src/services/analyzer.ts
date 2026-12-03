@@ -165,7 +165,7 @@ function parseModelJson(content: string, requestId = ''): JsonRecord {
     return value;
   } catch {
     throw new Error(
-      'OpenRouter still returned malformed JSON after JSON mode and response healing.' +
+      'OpenRouter still returned malformed JSON after structured JSON-schema mode and response healing.' +
       (requestId ? ' OpenRouter request: ' + requestId + '.' : '') +
       ' Try a model with JSON-mode support or check the OpenRouter provider response.'
     );
@@ -424,7 +424,20 @@ export class OpenRouterAnalysisProvider {
     }
 
     const responseRequestId = isRecord(payload) ? asString(payload.id, 100) : '';
-    const parsed = parseModelJson(content, responseRequestId);
+    const finishReason = isRecord(firstChoice) ? asString(firstChoice.finish_reason, 80) : '';
+    let parsed: JsonRecord;
+    try {
+      parsed = parseModelJson(content, responseRequestId);
+    } catch (error) {
+      if (finishReason === 'length') {
+        throw new Error(
+          'OpenRouter stopped before completing the structured JSON response because it reached the output-token limit.' +
+          (responseRequestId ? ' OpenRouter request: ' + responseRequestId + '.' : '') +
+          ' Increase the output budget or use a shorter analysis instruction.'
+        );
+      }
+      throw error;
+    }
     const facts: AnalysisResult['facts'] = [];
     let droppedFacts = false;
     if (Array.isArray(parsed.facts)) {
