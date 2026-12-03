@@ -100,6 +100,20 @@ function asString(value: unknown, maxLength = 2000): string {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
 }
 
+function extractMessageContent(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (!Array.isArray(value)) return '';
+  return value
+    .map((part) => {
+      if (typeof part === 'string') return part;
+      if (isRecord(part)) return asString(part.text ?? part.content, 1000000);
+      return '';
+    })
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
 function normalizeForMatch(value: string): string {
   return value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
 }
@@ -203,7 +217,11 @@ export class OpenRouterAnalysisProvider {
         body: JSON.stringify({
           model: this.model,
           temperature: 0.1,
-          max_tokens: 3000,
+          // Reasoning tokens count against max_tokens. A low reasoning effort leaves
+          // enough budget for the user-visible JSON analysis, even on reasoning models.
+          max_tokens: 6000,
+          reasoning: { effort: 'low' },
+          provider: { allow_fallbacks: true },
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPayload }
@@ -235,12 +253,54 @@ export class OpenRouterAnalysisProvider {
     } catch {
       throw new Error('OpenRouter returned an unreadable response. Please retry the analysis.');
     }
+    const topLevelError = isRecord(payload) && isRecord(payload.error) ? payload.error : undefined;
     const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
     const firstChoice = choices[0];
+    const choiceError = isRecord(firstChoice) && isRecord(firstChoice.error) ? firstChoice.error : undefined;
+    const upstreamError = topLevelError ?? choiceError;
+    if (upstreamError) {
+      const message = asString(upstreamError.message, 400);
+      const requestId = isRecord(payload) ? asString(payload.id, 100) : '';
+      throw new Error(
+        'OpenRouter could not complete the generation' +
+        (message ? ': ' + message : '.') +
+        (requestId ? ' (request ' + requestId + ').' : '')
+      );
+    }
+
     const message = isRecord(firstChoice) && isRecord(firstChoice.message) ? firstChoice.message : undefined;
-    const content = message ? asString(message.content, 1000000) : '';
+    const content = message ? extractMessageContent(message.content) : '';
     if (!content) {
-      throw new Error('OpenRouter returned an empty analysis. Please retry with a shorter prompt or fewer documents.');
+      const finishReason = isRecord(firstChoice) ? asString(firstChoice.finish_reason, 80) : '';
+      const usage = isRecord(payload) && isRecord(payload.usage) ? payload.usage : undefined;
+      const completionDetails = usage && isRecord(usage.completion_tokens_details)
+        ? usage.completion_tokens_details
+        : undefined;
+      const reasoningTokens = completionDetails && typeof completionDetails.reasoning_tokens === 'number'
+        ? completionDetails.reasoning_tokens
+        : 0;
+      const completionTokens = usage && typeof usage.completion_tokens === 'number'
+        ? usage.completion_tokens
+        : 0;
+      const tokenHint = reasoningTokens > 0
+        ? ' The model spent ' + reasoningTokens + ' of ' + (completionTokens || 'its') + ' completion tokens on reasoning.'
+        : '';
+
+      if (finishReason === 'length') {
+        throw new Error(
+          'OpenRouter returned no visible analysis because the model exhausted its output-token budget.' +
+          tokenHint +
+          ' The request now limits reasoning effort to low and allows 6,000 output tokens. Retry the analysis; if it persists, select a fixed non-reasoning model instead of openrouter/free.'
+        );
+      }
+
+      const requestId = isRecord(payload) ? asString(payload.id, 100) : '';
+      throw new Error(
+        'OpenRouter returned a successful response without analysis text' +
+        (finishReason ? ' (finish_reason: ' + finishReason + ')' : '') +
+        (requestId ? ' (request ' + requestId + ')' : '') +
+        '. The selected model/provider may be warming up. Retry once or select a different model.'
+      );
     }
 
     const parsed = parseModelJson(content);
