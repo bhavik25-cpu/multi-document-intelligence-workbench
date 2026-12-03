@@ -132,7 +132,17 @@ export default function App() {
             <div className="panel-heading"><div><div className="step-label">STEP 01</div><h2>Build your library</h2><p>Start by adding the documents you want to understand.</p></div><span className="heading-icon"><FolderUp size={21} /></span></div>
             <input ref={fileInput} type="file" multiple accept=".pdf,.txt,.csv,.png,.jpg,.jpeg" hidden onChange={(e) => e.target.files && void uploadFiles(e.target.files)} />
             <div className={`drop-zone ${dragging ? 'dragging' : ''} ${busy ? 'disabled' : ''}`}
-              onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+              role="button"
+              tabIndex={busy ? -1 : 0}
+              aria-label="Upload multiple documents"
+              aria-disabled={busy}
+              onKeyDown={(e) => {
+                if (!busy && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  fileInput.current?.click();
+                }
+              }}
+              onDragOver={(e) => { e.preventDefault(); if (!busy) setDragging(true); }}
               onDragLeave={() => setDragging(false)}
               onDrop={(e) => { e.preventDefault(); setDragging(false); if (!busy) void uploadFiles(e.dataTransfer.files); }}
               onClick={() => !busy && fileInput.current?.click()}>
@@ -144,7 +154,19 @@ export default function App() {
             <div className="library-toolbar"><span>DOCUMENT LIBRARY <b>{documents.length}</b></span><div className="search-box"><Search size={14} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files" /></div></div>
             <div className="document-list">
               {filteredDocs.length === 0 ? <div className="empty-docs"><FolderUp size={26} /><b>{documents.length ? 'No matching files' : 'Your library is empty'}</b><span>Upload documents to get started.</span></div> :
-                filteredDocs.map((doc) => <div className={`document-row ${selected.includes(doc.id) ? 'chosen' : ''}`} key={doc.id} onClick={() => setSelected((current) => current.includes(doc.id) ? current.filter((id) => id !== doc.id) : [...current, doc.id])}>
+                filteredDocs.map((doc) => <div
+                  className={`document-row ${selected.includes(doc.id) ? 'chosen' : ''}`}
+                  key={doc.id}
+                  role="checkbox"
+                  aria-checked={selected.includes(doc.id)}
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelected((current) => current.includes(doc.id) ? current.filter((id) => id !== doc.id) : [...current, doc.id]);
+                    }
+                  }}
+                  onClick={() => setSelected((current) => current.includes(doc.id) ? current.filter((id) => id !== doc.id) : [...current, doc.id])}>
                   <div className="file-type-icon"><IconForFile mime={doc.mime_type} /></div><div className="file-meta"><b title={doc.filename}>{doc.filename}</b><small>{prettyBytes(doc.char_count)} extracted characters · {doc.mime_type.split('/')[1]?.toUpperCase()}</small></div>
                   <div className="select-check">{selected.includes(doc.id) && <Check size={14} />}</div>
                   <button className="remove-file" title="Remove document" onClick={(e) => { e.stopPropagation(); void removeDocument(doc.id); }}><Trash2 size={15} /></button>
@@ -169,7 +191,7 @@ export default function App() {
         </section>
       </div>
 
-      {error && <div className="error-banner"><AlertCircle size={16} />{error}<button onClick={() => setError('')}><X size={14} /></button></div>}
+      {error && <div className="error-banner" role="alert" aria-live="polite"><AlertCircle size={16} />{error}<button onClick={() => setError('')}><X size={14} /></button></div>}
 
       <section className="results-section">
         <div className="results-heading"><div><div className="step-label">STEP 03</div><h2>Analysis results</h2><p>Your consolidated intelligence report will appear here.</p></div>
