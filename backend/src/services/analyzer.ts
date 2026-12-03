@@ -260,10 +260,75 @@ export class OpenRouterAnalysisProvider {
           // enough budget for the user-visible JSON analysis, even on reasoning models.
           max_tokens: 6000,
           reasoning: { effort: 'low' },
-          provider: { allow_fallbacks: true },
-          // Ask the model for valid JSON and use OpenRouter's repair plugin to heal
-          // common formatting mistakes before the response reaches our parser.
-          response_format: { type: 'json_object' },
+          provider: { allow_fallbacks: true, require_parameters: true },
+          // Require the exact result shape. OpenRouter's response-healing plugin
+          // repairs common formatting errors for non-streaming JSON-schema calls.
+          response_format: {
+            type: 'json_schema',
+            json_schema: {
+              name: 'insightdesk_analysis',
+              strict: true,
+              schema: {
+                type: 'object',
+                properties: {
+                  summary: { type: 'string' },
+                  facts: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        key: { type: 'string' },
+                        value: { type: 'string' },
+                        evidence: {
+                          type: 'array',
+                          items: {
+                            type: 'object',
+                            properties: {
+                              documentId: { type: 'string' },
+                              quote: { type: 'string' }
+                            },
+                            required: ['documentId', 'quote'],
+                            additionalProperties: false
+                          }
+                        }
+                      },
+                      required: ['key', 'value', 'evidence'],
+                      additionalProperties: false
+                    }
+                  },
+                  findings: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        category: { type: 'string', enum: ['discrepancy', 'missing_information', 'observation'] },
+                        title: { type: 'string' },
+                        description: { type: 'string' },
+                        severity: { type: 'string', enum: ['low', 'medium', 'high'] },
+                        evidence: {
+                          type: 'array',
+                          items: {
+                            type: 'object',
+                            properties: {
+                              documentId: { type: 'string' },
+                              quote: { type: 'string' }
+                            },
+                            required: ['documentId', 'quote'],
+                            additionalProperties: false
+                          }
+                        }
+                      },
+                      required: ['category', 'title', 'description', 'severity', 'evidence'],
+                      additionalProperties: false
+                    }
+                  },
+                  limitations: { type: 'array', items: { type: 'string' } }
+                },
+                required: ['summary', 'facts', 'findings', 'limitations'],
+                additionalProperties: false
+              }
+            }
+          },
           plugins: [{ id: 'response-healing' }],
           messages: [
             { role: 'system', content: systemPrompt },
@@ -282,12 +347,24 @@ export class OpenRouterAnalysisProvider {
     }
 
     if (!response.ok) {
+      let upstreamMessage = '';
+      try {
+        const errorPayload: unknown = await response.json();
+        if (isRecord(errorPayload) && isRecord(errorPayload.error)) {
+          upstreamMessage = asString(errorPayload.error.message, 500);
+        }
+      } catch {
+        // Keep the status-based diagnostic if OpenRouter did not return JSON.
+      }
       const messages: Record<number, string> = {
+        400: 'OpenRouter rejected the requested response format or model parameters.',
         401: 'OpenRouter rejected the API key. Check OPENROUTER_API_KEY in the backend environment.',
         402: 'OpenRouter could not serve this request with the current account balance or free-model availability.',
         429: 'OpenRouter rate limit reached. Wait before retrying or check your account limits.'
       };
-      throw new Error(messages[response.status] ?? ('OpenRouter request failed with HTTP ' + response.status + '. Check the OpenRouter model and account status.'));
+      const baseMessage = messages[response.status] ??
+        ('OpenRouter request failed with HTTP ' + response.status + '. Check the OpenRouter model and account status.');
+      throw new Error(baseMessage + (upstreamMessage ? ' Details: ' + upstreamMessage : ''));
     }
 
     let payload: unknown;
