@@ -1,4 +1,3 @@
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE TABLE IF NOT EXISTS documents (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   filename TEXT NOT NULL,
@@ -15,6 +14,13 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
   limitations JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE TABLE IF NOT EXISTS extracted_facts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  analysis_id UUID NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+  fact_key TEXT NOT NULL,
+  fact_value TEXT NOT NULL,
+  evidence JSONB NOT NULL DEFAULT '[]'::jsonb
+);
 CREATE TABLE IF NOT EXISTS findings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   analysis_id UUID NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
@@ -26,3 +32,4 @@ CREATE TABLE IF NOT EXISTS findings (
 );
 CREATE INDEX IF NOT EXISTS idx_documents_created_at ON documents(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_findings_analysis_id ON findings(analysis_id);
+CREATE INDEX IF NOT EXISTS idx_extracted_facts_analysis_id ON extracted_facts(analysis_id);
