@@ -562,9 +562,7 @@ POST https://openrouter.ai/api/v1/chat/completions
 
 The API key is sent as a backend Authorization bearer token. The selected model first receives one identified document (or one chunk of that document) at a time. A separate synthesis request receives the structured outputs from those independent calls.
 
-The default model setting is google/gemma-4-26b-a4b-it:free. You can set OPENROUTER_MODEL to another model ID available to your OpenRouter account. Model availability, request limits, response format and performance depend on the selected upstream model.
-
-The default model is pinned to `google/gemma-4-26b-a4b-it:free` rather than the dynamic `openrouter/free` router. The Gemma free endpoint supports JSON-object response formatting and configurable reasoning; the backend sets reasoning effort to `none` so the internal reasoning budget cannot consume all visible output tokens. It uses OpenRouter JSON-object mode plus the response-healing plugin, then validates the response structure and each evidence quote in the backend. The free variant is listed at $0 model pricing, but OpenRouter may apply free-tier request limits and availability can vary.
+The default model setting is `google/gemma-4-26b-a4b-it:free`. You can set OPENROUTER_MODEL to another model ID available to your OpenRouter account. The backend requests JSON-object output, disables model reasoning for visible output, enables response healing, and validates each citation against the original extracted text. Free model availability and request limits depend on OpenRouter and the upstream provider.
 
 The expected structured model response contains:
 
@@ -593,8 +591,7 @@ The mock provider is intentionally limited. A field may be missed if the documen
 
 ### Important LLM limitations
 
-- The OpenRouter implementation makes independent extraction calls per document/chunk, followed by a separate collective synthesis call.
-- It does not yet run a separate LLM extraction pass for each document followed by a separate LLM comparison pass.
+- The OpenRouter implementation makes independent extraction calls per document/chunk, followed by a separate collective synthesis call. This is the two-stage workflow required by the assignment.
 - The model's output may contain incorrect interpretations even when its evidence quote is present in the source.
 - Text sent to the model is capped by the configured total and per-document character limits. Text beyond the limit is truncated and the response reports this limitation.
 - The free model route may be busy, rate-limited, unavailable, or changed by the provider.
@@ -909,7 +906,7 @@ Current safeguards:
 Current security gaps:
 
 - No authentication, authorisation, user-level access controls or tenant isolation.
-- No file magic-byte/signature validation, malware scanning or content-disarm workflow.
+- No malware scanning or content-disarm workflow.
 - No configurable document retention schedule or audit trail.
 - No complete prompt-injection defence for untrusted document content.
 - No formal encrypted object-storage workflow for original source files.
@@ -934,10 +931,9 @@ Before production use, add the controls listed in Productionisation roadmap. Rev
 3. **Mock provider scope:** Mock analysis recognises only a fixed set of company and financial fields through regular expressions.
 4. **OCR scope:** OCR supports English images and may be inaccurate for low-quality, rotated, handwritten or non-English content.
 5. **PDF scope:** The PDF path extracts selectable text; scanned PDF pages are not automatically OCR-processed.
-6. **Upload validation:** MIME type is checked, but file signatures are not verified. Unsupported MIME errors may be passed through the generic error handler rather than always returning a client-facing HTTP 400.
+6. **Upload validation:** MIME/extension, PDF/PNG/JPEG signatures and UTF-8 text are checked; malware scanning is not included.
 7. **Shared workspace:** There is no authentication or per-user document ownership.
-8. **Facts persistence:** Facts are returned in the analysis response but are not stored as separate database rows.
-9. **Report retrieval:** GET /api/analyses/:id returns the stored run and findings, not a reconstructed facts array.
+8. **Scanned PDFs:** PDFs with selectable text are supported; automatic page-by-page OCR for scanned PDFs is not implemented.
 10. **LLM reliability:** A validated source quote does not guarantee that the model's interpretation or overall conclusion is correct.
 11. **No streaming:** The user waits for the analysis request to finish; progress streaming and background job processing are not implemented.
 12. **No formal audit trail:** Provider token usage, model version history, prompt versions and a full analysis audit record are not currently maintained.
@@ -947,14 +943,14 @@ Before production use, add the controls listed in Productionisation roadmap. Rev
 Before this application is used with sensitive documents or multiple organisations, the following improvements are recommended:
 
 1. **Identity and access:** Add authentication, role-based permissions, per-user/tenant ownership and authorisation checks for every document and analysis endpoint.
-2. **File security:** Validate magic bytes and file contents, scan uploads for malware, and store originals in private encrypted object storage with lifecycle policies.
+2. **File security:** Add malware scanning and content-disarm, and store originals in private encrypted object storage with lifecycle policies.
 3. **Asynchronous processing:** Move OCR and long-running analysis to a job queue with progress updates, retry handling, idempotency and dead-letter monitoring.
 4. **Large-document pipeline:** Add token-aware budgeting, persisted chunk/source offsets, retrieval and optional vector search to reduce truncation for very large documents.
 5. **Analysis quality:** Add model/version telemetry, structured-output schema versioning, retry/idempotency policies and more evaluation fixtures for the two-stage workflow.
 6. **Data model:** Persist facts, source spans, model/provider versions, prompt versions, usage metadata and validation results.
 7. **Operational controls:** Add rate limiting, tenant quotas, usage/cost monitoring, structured logs, alerting, backups and disaster recovery.
 8. **Security hardening:** Configure strict CORS, secret rotation, audit trails, retention policies and provider data-processing requirements.
-9. **Quality assurance:** Expand tests to cover malformed file types, invalid signatures, OCR edge cases, model timeouts, rate limits, prompt injection, auth and tenant isolation.
+9. **Quality assurance:** Expand tests to cover OCR edge cases, model timeouts, prompt injection, authentication and tenant isolation.
 10. **Reliability:** Add request tracing, health/readiness distinction, database pool tuning and load testing.
 
 ## AI development tools and engineering decisions
