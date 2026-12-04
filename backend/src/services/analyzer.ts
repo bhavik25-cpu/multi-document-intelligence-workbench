@@ -421,7 +421,9 @@ export class OpenRouterAnalysisProvider {
         const category = item.category;
         const severity = item.severity;
         const citations = validateEvidence(item.evidence, documents);
+        const citedDocumentCount = new Set(citations.map((citation) => citation.documentId)).size;
         if (!title || !description || !citations.length ||
+          (category === 'discrepancy' && citedDocumentCount < 2) ||
           !['discrepancy', 'missing_information', 'observation'].includes(String(category)) ||
           !['low', 'medium', 'high'].includes(String(severity))) {
           droppedCollective = true;
@@ -437,6 +439,14 @@ export class OpenRouterAnalysisProvider {
       }
     }
 
+    const uniqueFacts = [...new Map(facts.map((fact) => [
+      fact.key.toLowerCase() + '|' + fact.value.toLowerCase() + '|' + fact.evidence.map((item) => item.documentId).sort().join(','),
+      fact
+    ])).values()];
+    const uniqueFindings = [...new Map(findings.map((finding) => [
+      finding.category + '|' + finding.title.toLowerCase() + '|' + finding.evidence.map((item) => item.documentId).sort().join(','),
+      finding
+    ])).values()];
     const limitations = [
       'Each document was analysed independently in overlapping text chunks, followed by a separate collective comparison stage.',
       'Evidence quotations are checked against the original extracted text before they are returned.',
@@ -455,8 +465,8 @@ export class OpenRouterAnalysisProvider {
       provider: 'openrouter:' + [...models].join('+') + ':two-stage',
       summary: asString(synthesis.parsed.summary, 3000) ||
         ('Independently analysed ' + documents.length + ' document(s) across ' + chunkCount + ' chunk(s), then completed collective comparison.'),
-      facts,
-      findings,
+      facts: uniqueFacts,
+      findings: uniqueFindings,
       limitations
     };
   }
