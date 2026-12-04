@@ -61,6 +61,22 @@ describe('extractDocument', () => {
   it('returns a helpful error for a damaged PDF', async () => {
     await expect(
       extractDocument(Buffer.from('not a PDF'), 'application/pdf', 'damaged.pdf')
-    ).rejects.toThrow(/PDF could not be read|PDF text extraction failed/i);
+    ).rejects.toThrow(/valid PDF signature/i);
   });
+
+  it('rejects a PDF extension with non-PDF bytes before parsing', async () => {
+    await expect(extractDocument(Buffer.from('not a PDF'), 'application/pdf', 'spoofed.pdf'))
+      .rejects.toMatchObject({ code: 'INVALID_PDF_SIGNATURE', statusCode: 422 });
+  });
+
+  it('rejects MIME and extension mismatches', async () => {
+    await expect(extractDocument(Buffer.from('hello'), 'text/csv', 'notes.txt'))
+      .rejects.toMatchObject({ code: 'FILE_TYPE_MISMATCH', statusCode: 415 });
+  });
+
+  it('rejects binary bytes masquerading as UTF-8 text', async () => {
+    await expect(extractDocument(Buffer.from([0xff, 0x00, 0xfe]), 'text/plain', 'binary.txt'))
+      .rejects.toMatchObject({ code: 'INVALID_TEXT_FILE', statusCode: 422 });
+  });
+
 });

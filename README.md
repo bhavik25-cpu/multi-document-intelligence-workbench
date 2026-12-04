@@ -191,7 +191,7 @@ Provider selection is controlled by AI_PROVIDER:
 - openrouter: require and use the OpenRouter API key.
 - mock: always use the deterministic rule-based provider.
 
-**Important distinction:** the mock provider scans each document independently for a fixed set of fields and compares the extracted values across documents. The OpenRouter provider currently makes one model request containing the separately labelled selected documents and the user instruction. It is not a two-stage LLM workflow with a separate LLM call for each document followed by a second synthesis/comparison call.
+**Important distinction:** the mock provider scans each document independently for a fixed set of fields and compares the extracted values across documents. The OpenRouter provider uses a two-stage LLM workflow. It analyses each selected document independently, splits long extracted text into overlapping chunks within configured per-document and total character budgets, validates each returned citation against that document, then sends only the separately identified per-document facts and summaries to a second collective comparison request. The synthesis stage returns cross-document discrepancies, missing information and a consolidated summary. Documents are never merged into one unstructured prompt.
 
 ### 5. Validate evidence and format the response
 
@@ -201,7 +201,7 @@ This quote check improves provenance, but it does not guarantee that every gener
 
 ### 6. Persist and display the result
 
-The backend stores the analysis prompt, provider name, summary and limitations in analysis_runs. It stores finding rows and their evidence in findings. The analysis response also includes extracted facts, but facts are not currently stored in a dedicated database table.
+The backend stores the analysis prompt, provider name, summary and limitations in analysis_runs. It persists extracted facts and their evidence in extracted_facts, and findings and their evidence in findings. GET /api/analyses/:id returns the saved facts and findings.
 
 The frontend renders the consolidated summary, Findings tab and Extracted facts tab. The user can copy the report or JSON response.
 
@@ -473,11 +473,12 @@ All runtime configuration is read by the backend. The committed template is back
 | DATABASE_URL | Local PostgreSQL URL in the example | PostgreSQL connection string |
 | AI_PROVIDER | auto | auto, openrouter, or mock |
 | OPENROUTER_API_KEY | Empty | Server-side OpenRouter API key |
-| OPENROUTER_MODEL | openrouter/free | OpenRouter model ID or free-model router |
+| OPENROUTER_MODEL | google/gemma-4-26b-a4b-it:free | OpenRouter model ID or free-model router |
 | OPENROUTER_BASE_URL | https://openrouter.ai/api/v1 | OpenRouter API base URL |
-| OPENROUTER_MAX_TOTAL_CHARS | 65000 | Maximum combined extracted-text character budget sent to the model |
-| OPENROUTER_MAX_DOCUMENT_CHARS | 15000 | Maximum per-document character cap |
-| OPENROUTER_TIMEOUT_MS | 90000 | OpenRouter request timeout in milliseconds |
+| OPENROUTER_MAX_TOTAL_CHARS | 120000 | Maximum combined extracted-text character budget processed across selected documents |
+| OPENROUTER_MAX_DOCUMENT_CHARS | 60000 | Maximum per-document extracted-text character budget |
+| OPENROUTER_TIMEOUT_MS | 90000 | Timeout per OpenRouter stage/chunk request in milliseconds |
+| OPENROUTER_CHUNK_SIZE | 8000 | Target characters per independent document-analysis chunk, with overlap |
 | MAX_FILE_SIZE_MB | 10 | Maximum upload size per file |
 | MAX_FILES_PER_REQUEST | 10 | Maximum files accepted in one upload request |
 
@@ -559,11 +560,9 @@ The backend makes a server-side request to the OpenRouter chat-completions endpo
 
 POST https://openrouter.ai/api/v1/chat/completions
 
-The API key is sent as a backend Authorization bearer token. The selected model receives a system instruction, the user's prompt and a JSON payload containing separately labelled documents.
+The API key is sent as a backend Authorization bearer token. The selected model first receives one identified document (or one chunk of that document) at a time. A separate synthesis request receives the structured outputs from those independent calls.
 
-The default model setting is openrouter/free. You can set OPENROUTER_MODEL to another model ID available to your OpenRouter account. Model availability, request limits, response format and performance depend on the selected upstream model.
-
-The default model is pinned to `google/gemma-4-26b-a4b-it:free` rather than the dynamic `openrouter/free` router. The Gemma free endpoint supports JSON-object response formatting and configurable reasoning; the backend sets reasoning effort to `none` so the internal reasoning budget cannot consume all visible output tokens. It uses OpenRouter JSON-object mode plus the response-healing plugin, then validates the response structure and each evidence quote in the backend. The free variant is listed at $0 model pricing, but OpenRouter may apply free-tier request limits and availability can vary.
+The default model setting is `google/gemma-4-26b-a4b-it:free`. You can set OPENROUTER_MODEL to another model ID available to your OpenRouter account. The backend requests JSON-object output, disables model reasoning for visible output, enables response healing, and validates each citation against the original extracted text. Free model availability and request limits depend on OpenRouter and the upstream provider.
 
 The expected structured model response contains:
 
@@ -592,8 +591,7 @@ The mock provider is intentionally limited. A field may be missed if the documen
 
 ### Important LLM limitations
 
-- The current OpenRouter implementation sends all selected, separately labelled documents in one chat-completions request.
-- It does not yet run a separate LLM extraction pass for each document followed by a separate LLM comparison pass.
+- The OpenRouter implementation makes independent extraction calls per document/chunk, followed by a separate collective synthesis call. This is the two-stage workflow required by the assignment.
 - The model's output may contain incorrect interpretations even when its evidence quote is present in the source.
 - Text sent to the model is capped by the configured total and per-document character limits. Text beyond the limit is truncated and the response reports this limitation.
 - The free model route may be busy, rate-limited, unavailable, or changed by the provider.
@@ -624,7 +622,7 @@ Scanned PDFs that contain only page images may not produce extracted text throug
 - Files are held in memory during extraction.
 - Empty/unreadable extraction results are returned as per-file upload errors and are not added to the document library.
 
-The MIME allow-list relies on the MIME type reported by the incoming multipart request. File-signature/magic-byte verification is not yet implemented.
+The extractor checks the reported MIME type against the filename extension and verifies PDF, PNG and JPEG signatures before parsing. Text and CSV are checked for binary null bytes and valid UTF-8. Original upload binaries are handled in memory rather than saved as server-side files.
 
 ---
 
@@ -668,7 +666,7 @@ PostgreSQL stores extracted text and analysis metadata.
 
 The SQL schema is in backend/src/db/schema.sql. Production/runtime initialisation uses idempotent CREATE TABLE IF NOT EXISTS statements in backend/src/db/init.ts, protected by a PostgreSQL advisory transaction lock.
 
-**Persistence note:** extracted facts are included in the immediate analysis API response but are not currently stored in their own table. The analysis run and findings are persisted.
+**Persistence note:** analysis_runs stores the request and consolidated report metadata; extracted_facts stores each extracted key/value and its evidence; findings stores interpreted discrepancies, missing information and observations with their evidence. All three are written in one database transaction.
 
 ---
 
@@ -683,7 +681,7 @@ All API routes are prefixed with /api. The frontend uses same-origin requests. F
 | POST | /api/documents/upload | Upload multiple documents |
 | DELETE | /api/documents/:id | Delete a document |
 | POST | /api/analyses | Create an analysis |
-| GET | /api/analyses/:id | Retrieve a stored analysis run and findings |
+| GET | /api/analyses/:id | Retrieve a stored analysis run, extracted facts and findings |
 
 ### GET /api/health
 
@@ -745,7 +743,7 @@ The response contains the analysis ID, provider, summary, facts, findings, limit
 
 ### GET /api/analyses/:id
 
-Returns the stored analysis-run fields and its persisted findings. Extracted facts are not separately persisted, so this retrieval endpoint does not reproduce the full facts array from the original create-analysis response.
+Returns the stored analysis-run fields, extracted facts, findings and their verified provenance evidence.
 
 ### Common error conditions
 
@@ -802,7 +800,7 @@ The backend test suite uses Vitest and Supertest. The current test files cover:
 - backend/tests/documentExtractor.test.ts: plain text, CSV, valid PDF and damaged PDF extraction.
 - backend/tests/health.test.ts: database health and an upload → list → analyse → retrieve → delete API workflow.
 
-The database integration tests require a reachable PostgreSQL database through DATABASE_URL.
+The database integration tests require a reachable PostgreSQL database through DATABASE_URL and are skipped when that variable is not configured. GitHub Actions starts PostgreSQL 16 and runs these tests in CI.
 
 ### CI workflow
 
@@ -908,7 +906,7 @@ Current safeguards:
 Current security gaps:
 
 - No authentication, authorisation, user-level access controls or tenant isolation.
-- No file magic-byte/signature validation, malware scanning or content-disarm workflow.
+- No malware scanning or content-disarm workflow.
 - No configurable document retention schedule or audit trail.
 - No complete prompt-injection defence for untrusted document content.
 - No formal encrypted object-storage workflow for original source files.
@@ -920,7 +918,7 @@ Before production use, add the controls listed in Productionisation roadmap. Rev
 ### Assumptions
 
 - This is a single shared demonstration workspace.
-- The intended documents are synthetic or non-confidential.
+- The intended documents are synthetic or non-confidential. The hosted app is a shared demonstration workspace without per-user isolation.
 - A maximum of 10 files is selected for a single analysis.
 - PDF text is extractable; automatic OCR of scanned PDF pages is not yet included.
 - OCR is configured for English.
@@ -928,15 +926,14 @@ Before production use, add the controls listed in Productionisation roadmap. Rev
 
 ### Known limitations
 
-1. **Independent LLM pass:** OpenRouter currently receives the selected documents in one labelled request. A separate per-document LLM extraction stage followed by a collective comparison stage is future work.
-2. **Large documents:** The LLM input is bounded by character limits and truncates excess text. There is no token-aware chunking, embeddings, vector database, retrieval or map-reduce synthesis.
+1. **LLM provider availability:** The two-stage OpenRouter pipeline depends on upstream model availability and free-tier limits. In `auto` mode, transient upstream failures are clearly labelled and fall back to the deterministic mock provider.
+2. **Large documents:** Text is processed in overlapping chunks within per-document and total character budgets. Content beyond those budgets is explicitly reported as truncated; embeddings, vector retrieval and a vector database are not implemented.
 3. **Mock provider scope:** Mock analysis recognises only a fixed set of company and financial fields through regular expressions.
 4. **OCR scope:** OCR supports English images and may be inaccurate for low-quality, rotated, handwritten or non-English content.
 5. **PDF scope:** The PDF path extracts selectable text; scanned PDF pages are not automatically OCR-processed.
-6. **Upload validation:** MIME type is checked, but file signatures are not verified. Unsupported MIME errors may be passed through the generic error handler rather than always returning a client-facing HTTP 400.
+6. **Upload validation:** MIME/extension, PDF/PNG/JPEG signatures and UTF-8 text are checked; malware scanning is not included.
 7. **Shared workspace:** There is no authentication or per-user document ownership.
-8. **Facts persistence:** Facts are returned in the analysis response but are not stored as separate database rows.
-9. **Report retrieval:** GET /api/analyses/:id returns the stored run and findings, not a reconstructed facts array.
+8. **Scanned PDFs:** PDFs with selectable text are supported; automatic page-by-page OCR for scanned PDFs is not implemented.
 10. **LLM reliability:** A validated source quote does not guarantee that the model's interpretation or overall conclusion is correct.
 11. **No streaming:** The user waits for the analysis request to finish; progress streaming and background job processing are not implemented.
 12. **No formal audit trail:** Provider token usage, model version history, prompt versions and a full analysis audit record are not currently maintained.
@@ -946,14 +943,14 @@ Before production use, add the controls listed in Productionisation roadmap. Rev
 Before this application is used with sensitive documents or multiple organisations, the following improvements are recommended:
 
 1. **Identity and access:** Add authentication, role-based permissions, per-user/tenant ownership and authorisation checks for every document and analysis endpoint.
-2. **File security:** Validate magic bytes and file contents, scan uploads for malware, and store originals in private encrypted object storage with lifecycle policies.
+2. **File security:** Add malware scanning and content-disarm, and store originals in private encrypted object storage with lifecycle policies.
 3. **Asynchronous processing:** Move OCR and long-running analysis to a job queue with progress updates, retry handling, idempotency and dead-letter monitoring.
-4. **Large-document pipeline:** Introduce token-aware chunking, chunk metadata, retrieval and source offsets so large inputs can be analysed without truncating relevant content.
-5. **Two-stage analysis:** Run independent analysis per document, then compare structured per-document results in a separate synthesis stage.
+4. **Large-document pipeline:** Add token-aware budgeting, persisted chunk/source offsets, retrieval and optional vector search to reduce truncation for very large documents.
+5. **Analysis quality:** Add model/version telemetry, structured-output schema versioning, retry/idempotency policies and more evaluation fixtures for the two-stage workflow.
 6. **Data model:** Persist facts, source spans, model/provider versions, prompt versions, usage metadata and validation results.
 7. **Operational controls:** Add rate limiting, tenant quotas, usage/cost monitoring, structured logs, alerting, backups and disaster recovery.
 8. **Security hardening:** Configure strict CORS, secret rotation, audit trails, retention policies and provider data-processing requirements.
-9. **Quality assurance:** Expand tests to cover malformed file types, invalid signatures, OCR edge cases, model timeouts, rate limits, prompt injection, auth and tenant isolation.
+9. **Quality assurance:** Expand tests to cover OCR edge cases, model timeouts, prompt injection, authentication and tenant isolation.
 10. **Reliability:** Add request tracing, health/readiness distinction, database pool tuning and load testing.
 
 ## AI development tools and engineering decisions

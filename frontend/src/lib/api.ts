@@ -6,7 +6,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, init);
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error ?? `Request failed: ${response.status}`);
+    const fileErrors = Array.isArray(body.documents) ? body.documents.filter((item: { error?: string }) => item.error).map((item: { filename?: string; error?: string }) => (item.filename ? item.filename + ': ' : '') + item.error) : [];
+    throw new Error(body.error ?? (fileErrors.length ? fileErrors.join(' ') : `Request failed: ${response.status}`));
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
