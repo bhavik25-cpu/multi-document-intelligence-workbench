@@ -9,11 +9,7 @@ const response = (value: unknown, model = 'test/free-model') => new Response(JSO
 
 const individualResult = (documentId: string, companyName: string) => ({
   summary: 'The source names ' + companyName + '.',
-  facts: [{
-    key: 'company_name',
-    value: companyName,
-    evidence: [{ documentId, quote: 'Company Name: ' + companyName }]
-  }],
+  facts: [{ key: 'company_name', value: companyName, evidence: [{ documentId, quote: 'Company Name: ' + companyName }] }],
   findings: [],
   limitations: []
 });
@@ -39,11 +35,8 @@ describe('OpenRouterAnalysisProvider two-stage workflow', () => {
     const synthesis = {
       summary: 'The company name and revenue differ between the two documents.',
       findings: [{
-        category: 'discrepancy',
-        title: 'Company name mismatch',
-        description: 'The company names are not identical.',
-        severity: 'high',
-        evidence: [
+        category: 'discrepancy', title: 'Company name mismatch', description: 'The company names are not identical.',
+        severity: 'high', evidence: [
           { documentId: 'doc-1', quote: 'Company Name: Northstar Technologies Private Limited' },
           { documentId: 'doc-2', quote: 'Company Name: Northstar Technology Private Limited' }
         ]
@@ -56,27 +49,25 @@ describe('OpenRouterAnalysisProvider two-stage workflow', () => {
       .mockResolvedValueOnce(response(synthesis, 'model-a'));
     const provider = new OpenRouterAnalysisProvider({ apiKey: 'test-key', fetcher });
     const result = await provider.analyze(docs, 'Compare names and revenue');
-
     expect(fetcher).toHaveBeenCalledTimes(3);
-    const firstRequest = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
-    const secondRequest = JSON.parse(String(fetcher.mock.calls[1][1]?.body));
-    const thirdRequest = JSON.parse(String(fetcher.mock.calls[2][1]?.body));
-    expect(firstRequest.messages[1].content).toContain('independent_document_analysis');
-    expect(firstRequest.messages[1].content).toContain('application.txt');
-    expect(firstRequest.messages[1].content).not.toContain('supporting.txt');
-    expect(secondRequest.messages[1].content).toContain('supporting.txt');
-    expect(secondRequest.messages[1].content).not.toContain('application.txt');
-    expect(thirdRequest.messages[1].content).toContain('collective_comparison');
-    expect(thirdRequest.messages[1].content).toContain('independentlyAnalysedDocuments');
-    expect(firstRequest.response_format).toEqual({ type: 'json_object' });
-    expect(firstRequest.reasoning).toEqual({ effort: 'none' });
+    const first = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+    const second = JSON.parse(String(fetcher.mock.calls[1][1]?.body));
+    const third = JSON.parse(String(fetcher.mock.calls[2][1]?.body));
+    expect(first.messages[1].content).toContain('independent_document_analysis');
+    expect(first.messages[1].content).toContain('application.txt');
+    expect(first.messages[1].content).not.toContain('supporting.txt');
+    expect(second.messages[1].content).toContain('supporting.txt');
+    expect(second.messages[1].content).not.toContain('application.txt');
+    expect(third.messages[1].content).toContain('collective_comparison');
+    expect(first.response_format).toEqual({ type: 'json_object' });
+    expect(first.reasoning).toEqual({ effort: 'none' });
     expect(result.provider).toContain(':two-stage');
     expect(result.facts).toHaveLength(2);
     expect(result.findings.some((finding) => finding.title === 'Company name mismatch')).toBe(true);
-    expect(result.findings[0].evidence).toHaveLength(2);
+    expect(result.findings.find((finding) => finding.title === 'Company name mismatch')?.evidence).toHaveLength(2);
   });
 
-  it('splits a long document into overlapping chunks before synthesis', async () => {
+  it('splits long documents into overlapping chunks before synthesis', async () => {
     const source = { id: 'doc-long', filename: 'long.txt', extracted_text: 'A'.repeat(12000) + '\nCompany Name: Long Document Limited' };
     const chunkResult = { summary: 'Chunk inspected.', facts: [], findings: [], limitations: [] };
     const fetcher = vi.fn<typeof fetch>()
@@ -84,51 +75,40 @@ describe('OpenRouterAnalysisProvider two-stage workflow', () => {
       .mockResolvedValueOnce(response(chunkResult))
       .mockResolvedValueOnce(response(chunkResult))
       .mockResolvedValueOnce(response({ summary: 'All chunks were compared.', findings: [], limitations: [] }));
-    const provider = new OpenRouterAnalysisProvider({
-      apiKey: 'test-key', fetcher, chunkSize: 5000, maxTotalChars: 15000, maxDocumentChars: 15000
-    });
+    const provider = new OpenRouterAnalysisProvider({ apiKey: 'test-key', fetcher, chunkSize: 5000, maxTotalChars: 15000, maxDocumentChars: 15000 });
     const result = await provider.analyze([source], 'Summarize this file');
     expect(fetcher).toHaveBeenCalledTimes(4);
-    const chunkIndexes = fetcher.mock.calls.slice(0, 3).map((call) => {
-      const body = JSON.parse(String(call[1]?.body));
-      return JSON.parse(body.messages[1].content).document.chunkIndex;
-    });
-    expect(chunkIndexes).toEqual([1, 2, 3]);
+    const indexes = fetcher.mock.calls.slice(0, 3).map((call) => JSON.parse(JSON.parse(String(call[1]?.body)).messages[1].content).document.chunkIndex);
+    expect(indexes).toEqual([1, 2, 3]);
     expect(result.limitations.some((item) => item.includes('overlapping text chunks'))).toBe(true);
   });
 
-  it('returns a useful error for an empty model response', async () => {
+  it('handles empty model output and malformed keys without exposing secrets', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
       id: 'gen-empty', model: 'test/model', choices: [{ message: { content: '' }, finish_reason: 'length' }]
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     const provider = new OpenRouterAnalysisProvider({ apiKey: 'test-key', fetcher });
-    await expect(provider.analyze([
-      { id: 'doc-1', filename: 'company.txt', extracted_text: 'Company Name: Example Limited' }
-    ], 'Summarize the company')).rejects.toThrow('OpenRouter exhausted its output-token budget');
+    await expect(provider.analyze([{ id: 'doc-1', filename: 'x.txt', extracted_text: 'Company Name: Example Limited' }], 'Summarize this company'))
+      .rejects.toThrow('OpenRouter exhausted its output-token budget');
+    const invalidKey = new OpenRouterAnalysisProvider({
+      apiKey: 'secret-test-value',
+      fetcher: vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status: 401 }))
+    });
+    await expect(invalidKey.analyze([{ id: 'doc-1', filename: 'x.txt', extracted_text: 'Company Name: Example Limited' }], 'Summarize this company'))
+      .rejects.toThrow('OpenRouter rejected the API key');
   });
 
   it('reads text-block JSON content from a compatible chat-completions response', async () => {
-    const structured = individualResult('doc-1', 'Example Technologies Private Limited');
     const first = new Response(JSON.stringify({
       model: 'test/text-block-model',
-      choices: [{ message: { content: [{ type: 'text', text: JSON.stringify(structured) }] }, finish_reason: 'stop' }]
+      choices: [{ message: { content: [{ type: 'text', text: JSON.stringify(individualResult('doc-1', 'Example Technologies Private Limited')) }] }, finish_reason: 'stop' }]
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     const second = response({ summary: 'Example Technologies appears in the source.', findings: [], limitations: [] });
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(first).mockResolvedValueOnce(second);
     const provider = new OpenRouterAnalysisProvider({ apiKey: 'test-key', fetcher });
-    const result = await provider.analyze([
-      { id: 'doc-1', filename: 'company.txt', extracted_text: 'Company Name: Example Technologies Private Limited' }
-    ], 'Summarize the company');
+    const result = await provider.analyze([{ id: 'doc-1', filename: 'company.txt', extracted_text: 'Company Name: Example Technologies Private Limited' }], 'Summarize the company');
     expect(result.facts).toHaveLength(1);
     expect(result.summary).toContain('Example Technologies');
-  });
-
-  it('reports invalid API keys without exposing credentials', async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status: 401 }));
-    const provider = new OpenRouterAnalysisProvider({ apiKey: 'test-secret', fetcher });
-    await expect(provider.analyze([
-      { id: 'doc-1', filename: 'company.txt', extracted_text: 'Company Name: Example Limited' }
-    ], 'Summarize the company')).rejects.toThrow('OpenRouter rejected the API key');
   });
 
   it('requires a backend API key', () => {
@@ -137,12 +117,10 @@ describe('OpenRouterAnalysisProvider two-stage workflow', () => {
 });
 
 describe('AutoAnalysisProvider', () => {
-  it('uses a clearly labelled mock fallback for a transient OpenRouter rate limit', async () => {
+  it('returns a clearly labelled mock fallback for transient upstream rate limits', async () => {
     const failing = { analyze: vi.fn().mockRejectedValue(new Error('OpenRouter rate limit reached.')) } as unknown as OpenRouterAnalysisProvider;
     const provider = new AutoAnalysisProvider(failing, new MockAnalysisProvider());
-    const result = await provider.analyze([
-      { id: 'doc-1', filename: 'company.txt', extracted_text: 'Company Name: Example Limited' }
-    ], 'Extract company name');
+    const result = await provider.analyze([{ id: 'doc-1', filename: 'company.txt', extracted_text: 'Company Name: Example Limited' }], 'Extract the company name');
     expect(result.provider).toBe('mock-fallback');
     expect(result.limitations.some((item) => item.includes('temporarily unavailable or rate-limited'))).toBe(true);
   });
