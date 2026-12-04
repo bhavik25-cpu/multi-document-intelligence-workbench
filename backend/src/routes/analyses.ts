@@ -5,7 +5,7 @@ import { createAnalysisProvider } from '../services/analyzer';
 
 export const analysesRouter = Router();
 const requestSchema = z.object({
-  documentIds: z.array(z.string().uuid()).min(1).max(10),
+  documentIds: z.array(z.string().uuid()).min(1).max(10).refine((ids) => new Set(ids).size === ids.length, 'Document IDs must be unique.'),
   prompt: z.string().trim().min(3).max(2000)
 });
 const provider = createAnalysisProvider();
@@ -28,6 +28,12 @@ analysesRouter.post('/', async (req, res, next) => {
         'INSERT INTO analysis_runs (prompt, provider, summary, limitations) VALUES ($1, $2, $3, $4) RETURNING id, created_at',
         [prompt, result.provider, result.summary, JSON.stringify(result.limitations)]
       );
+      for (const fact of result.facts) {
+        await client.query(
+          'INSERT INTO extracted_facts (analysis_id, fact_key, fact_value, evidence) VALUES ($1, $2, $3, $4)',
+          [run.rows[0].id, fact.key, fact.value, JSON.stringify(fact.evidence)]
+        );
+      }
       for (const finding of result.findings) {
         await client.query(
           'INSERT INTO findings (analysis_id, category, title, description, severity, evidence) VALUES ($1, $2, $3, $4, $5, $6)',
@@ -45,9 +51,14 @@ analysesRouter.post('/', async (req, res, next) => {
 
 analysesRouter.get('/:id', async (req, res, next) => {
   try {
-    const run = await pool.query('SELECT * FROM analysis_runs WHERE id = $1', [req.params.id]);
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ error: 'Analysis ID must be a valid UUID.' });
+    const run = await pool.query('SELECT * FROM analysis_runs WHERE id = $1', [id.data]);
     if (!run.rowCount) return res.status(404).json({ error: 'Analysis not found.' });
-    const findings = await pool.query('SELECT category, title, description, severity, evidence FROM findings WHERE analysis_id = $1', [req.params.id]);
-    res.json({ ...run.rows[0], findings: findings.rows });
+    const [findings, facts] = await Promise.all([
+      pool.query('SELECT category, title, description, severity, evidence FROM findings WHERE analysis_id = $1 ORDER BY id', [id.data]),
+      pool.query('SELECT fact_key AS key, fact_value AS value, evidence FROM extracted_facts WHERE analysis_id = $1 ORDER BY id', [id.data])
+    ]);
+    res.json({ ...run.rows[0], findings: findings.rows, facts: facts.rows });
   } catch (error) { next(error); }
 });
