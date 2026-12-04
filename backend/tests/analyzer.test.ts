@@ -67,6 +67,31 @@ describe('OpenRouterAnalysisProvider two-stage workflow', () => {
     expect(result.findings.find((finding) => finding.title === 'Company name mismatch')?.evidence).toHaveLength(2);
   });
 
+  it('does not report a cross-document discrepancy with evidence from only one source', async () => {
+    const synthesis = {
+      summary: 'No supported cross-document discrepancy.',
+      findings: [{
+        category: 'discrepancy',
+        title: 'Unsupported mismatch',
+        description: 'This claim cites only one source.',
+        severity: 'high',
+        evidence: [{ documentId: 'doc-1', quote: 'Company Name: Northstar Technologies Private Limited' }]
+      }],
+      limitations: []
+    };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response(individualResult('doc-1', 'Northstar Technologies Private Limited')))
+      .mockResolvedValueOnce(response(individualResult('doc-2', 'Northstar Technology Private Limited')))
+      .mockResolvedValueOnce(response(synthesis));
+    const provider = new OpenRouterAnalysisProvider({ apiKey: 'test-key', fetcher });
+    const result = await provider.analyze([
+      { id: 'doc-1', filename: 'a.txt', extracted_text: 'Company Name: Northstar Technologies Private Limited' },
+      { id: 'doc-2', filename: 'b.txt', extracted_text: 'Company Name: Northstar Technology Private Limited' }
+    ], 'Compare company names');
+    expect(result.findings.some((finding) => finding.title === 'Unsupported mismatch')).toBe(false);
+    expect(result.limitations.some((item) => item.includes('collective findings were omitted'))).toBe(true);
+  });
+
   it('splits long documents into overlapping chunks before synthesis', async () => {
     const source = { id: 'doc-long', filename: 'long.txt', extracted_text: 'A'.repeat(12000) + '\nCompany Name: Long Document Limited' };
     const chunkResult = { summary: 'Chunk inspected.', facts: [], findings: [], limitations: [] };
